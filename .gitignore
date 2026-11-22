@@ -3,3 +3,11 @@
 models/*.gguf
 vendor/
 bin/
+
+# Python virtual environment, cache, and local SQLite DB
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/*.db
+data/*.sqlite3
