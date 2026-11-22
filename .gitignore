@@ -1,0 +1,5 @@
+
+# Large model weights and compiled C++ binaries
+models/*.gguf
+vendor/
+bin/
