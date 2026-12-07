@@ -142,3 +142,21 @@ def test_controller_end_to_end_with_mock_engine(tmp_path) -> None:
     assert record["id"] == 1
     assert record["command"] == "ifconfig"
     assert len(controller.get_history("eth0")) == 1
+
+
+def test_interpret_telemetry_generates_plain_english_summary() -> None:
+    from src.interpreter import interpret_telemetry
+
+    msg = interpret_telemetry(
+        {
+            "command": "ifconfig",
+            "target": "local",
+            "status": "ok",
+            "entries": [
+                {"index": 1, "host": "eth0", "ip": "172.24.112.15", "metric": "UP"},
+                {"index": 2, "host": "lo", "ip": "127.0.0.1", "metric": "UP"},
+            ],
+        }
+    )
+    assert "INTERFACE Audit" in msg
+    assert "eth0 (172.24.112.15)" in msg

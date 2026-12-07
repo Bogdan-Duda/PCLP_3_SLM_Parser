@@ -43,7 +43,7 @@ class TelemetryAppGUI:
         self._refresh_history_table()
         self._append_llm_console(
             "[BOOT] llama-server daemon connected at http://127.0.0.1:9931\n"
-            "[MODEL] SmolLM-135M-Instruct (Q8_0 GGUF) | Context: 1024 | JSON-Schema Mask: ARMED\n"
+            "[MODEL] SmolLM-135M-Instruct (Q8_0 GGUF) | Context: 4096 | JSON-Schema Mask: ARMED\n"
             "[READY] Click any preset button above to run the 4-stage pipeline.\n",
             FG_GREEN,
         )
@@ -66,7 +66,11 @@ class TelemetryAppGUI:
             font=("Consolas", 10, "bold"),
             padding=(10, 6),
         )
-        style.map("Preset.TButton", background=[("active", "#2ea043"), ("disabled", "#161b22")], foreground=[("active", "#ffffff"), ("disabled", FG_MUTED)])
+        style.map(
+            "Preset.TButton",
+            background=[("active", "#2ea043"), ("disabled", "#161b22")],
+            foreground=[("active", "#ffffff"), ("disabled", FG_MUTED)],
+        )
 
         style.configure(
             "Action.TButton",
@@ -76,11 +80,25 @@ class TelemetryAppGUI:
             font=("Consolas", 9, "bold"),
             padding=(8, 5),
         )
-        style.map("Action.TButton", background=[("active", "#1f6feb"), ("disabled", "#161b22")], foreground=[("active", "#ffffff"), ("disabled", FG_MUTED)])
+        style.map(
+            "Action.TButton",
+            background=[("active", "#1f6feb"), ("disabled", "#161b22")],
+            foreground=[("active", "#ffffff"), ("disabled", FG_MUTED)],
+        )
 
         style.configure("TNotebook", background=BG_ROOT, borderwidth=0)
-        style.configure("TNotebook.Tab", background="#21262d", foreground=FG_MUTED, font=("Consolas", 9, "bold"), padding=(12, 5))
-        style.map("TNotebook.Tab", background=[("selected", BG_PANEL)], foreground=[("selected", FG_GREEN)])
+        style.configure(
+            "TNotebook.Tab",
+            background="#21262d",
+            foreground=FG_MUTED,
+            font=("Consolas", 9, "bold"),
+            padding=(12, 5),
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", BG_PANEL)],
+            foreground=[("selected", FG_GREEN)],
+        )
 
         style.configure(
             "Dark.Treeview",
@@ -251,7 +269,7 @@ class TelemetryAppGUI:
         )
         self.llm_console.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
 
-        # RIGHT COLUMN: STEP 4 (Structured Table, JSON, History & Export)
+        # RIGHT COLUMN: STEP 4 (Plain-English Interpretation, Table, JSON, History & Export)
         right_col = tk.Frame(workspace, bg=BG_PANEL, highlightbackground=BORDER_COLOR, highlightthickness=1, padx=8, pady=6)
         workspace.add(right_col, width=600)
 
@@ -259,7 +277,7 @@ class TelemetryAppGUI:
         step4_hdr.pack(fill=tk.X, pady=(0, 6))
         tk.Label(
             step4_hdr,
-            text="STEP 4 // EXTRACTED STRUCTURED DATA & EXPORT",
+            text="STEP 4 // DIAGNOSTIC INTERPRETATION, TABLE & EXPORT",
             bg=BG_PANEL,
             fg=FG_GREEN,
             font=("Consolas", 9, "bold"),
@@ -267,6 +285,35 @@ class TelemetryAppGUI:
 
         ttk.Button(step4_hdr, text="📋 EXPORT CSV", style="Action.TButton", command=self._on_export_csv).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(step4_hdr, text="💾 EXPORT JSON", style="Action.TButton", command=self._on_export_json).pack(side=tk.RIGHT)
+
+        # Plain-English Diagnostic Interpretation Card
+        interp_box = tk.Frame(right_col, bg="#131d2e", highlightbackground=FG_CYAN, highlightthickness=2, padx=12, pady=10)
+        interp_box.pack(fill=tk.X, pady=(0, 10))
+
+        tk.Label(
+            interp_box,
+            text="✦ PLAIN-ENGLISH DIAGNOSTIC INTERPRETATION",
+            bg="#131d2e",
+            fg=FG_AMBER,
+            font=("Consolas", 10, "bold"),
+        ).pack(anchor=tk.W)
+
+        self.summary_var = tk.StringVar(value="Run any command above to generate a plain-English network summary.")
+        self.summary_label = tk.Label(
+            interp_box,
+            textvariable=self.summary_var,
+            bg="#131d2e",
+            fg="#ffffff",
+            font=("Consolas", 10, "bold"),
+            justify=tk.LEFT,
+            wraplength=520,
+            anchor=tk.W,
+        )
+        self.summary_label.pack(fill=tk.X, pady=(6, 2))
+        interp_box.bind(
+            "<Configure>",
+            lambda e: self.summary_label.config(wraplength=max(260, e.width - 28)),
+        )
 
         self.notebook = ttk.Notebook(right_col)
         self.notebook.pack(fill=tk.BOTH, expand=True)
@@ -394,11 +441,11 @@ class TelemetryAppGUI:
         target = self.target_var.get().strip() or "1.1.1.1"
         self._set_controls_enabled(False)
 
-        # Stage 1: Show exact terminal prompt immediately
         preview_cmd = f"{command_name} {target}" if command_name in ("ping", "traceroute") else command_name
         self.cmd_prompt_var.set(f"student@pclp-host:~$ {preview_cmd}   [RUNNING...]")
         self.raw_output_box.delete("1.0", tk.END)
         self.raw_output_box.insert("1.0", f"Executing `{preview_cmd}` on local OS...\n")
+        self.summary_var.set("Analyzing telemetry output...")
 
         self._start_animation("STAGE 1/3: CAPTURING OS STDOUT...", FG_CYAN)
         self._append_llm_console(f"\n[{datetime.now().strftime('%H:%M:%S')}] >>> PIPELINE START: {preview_cmd}\n", FG_CYAN)
@@ -414,7 +461,6 @@ class TelemetryAppGUI:
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_stage1_complete(self, command_name: str, raw_out: str, meta: Dict[str, Any]) -> None:
-        # Update Step 1 & Step 2 boxes
         self.cmd_prompt_var.set(
             f"student@pclp-host:~$ {meta['executed_argv']}   [EXIT {meta['exit_code']} | {meta['capture_ms']} ms]"
         )
@@ -459,7 +505,6 @@ class TelemetryAppGUI:
             FG_CYAN,
         )
 
-        # Stage 3: Render Table, JSON & SQLite History
         self._render_record(record)
         self._refresh_history_table()
         self.notebook.select(0)
@@ -518,6 +563,7 @@ class TelemetryAppGUI:
     def _render_record(self, record: Dict[str, Any]) -> None:
         self.current_record = record
         payload = record["payload"]
+        self.summary_var.set(record.get("summary", "Telemetry parsed successfully."))
 
         for item in self.entries_tree.get_children():
             self.entries_tree.delete(item)
@@ -611,6 +657,7 @@ class TelemetryAppGUI:
         if self._busy:
             return
         self.cmd_prompt_var.set("student@pclp-host:~$ [waiting for command selection...]")
+        self.summary_var.set("Run any command above to generate a plain-English network summary.")
         self.raw_output_box.delete("1.0", tk.END)
         for item in self.entries_tree.get_children():
             self.entries_tree.delete(item)

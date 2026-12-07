@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.collector import LiveCommandCollector
 from src.engine import LlamaInferenceEngine
+from src.interpreter import interpret_telemetry
 from src.schema import validate_raw_input
 from src.storage import TelemetryStorage
 
@@ -47,6 +48,7 @@ class TelemetryController:
         command = parsed_payload.get("command", "unknown")
         target = parsed_payload.get("target", "unknown")
         status = parsed_payload.get("status", "ok")
+        summary = interpret_telemetry(parsed_payload)
 
         record_id = self.storage.save_run(
             timestamp=timestamp,
@@ -66,11 +68,15 @@ class TelemetryController:
             "status": status,
             "latency_ms": latency_ms,
             "payload": parsed_payload,
+            "summary": summary,
             "slm_stats": slm_stats,
         }
 
     def get_history(self, filter_text: str = "") -> List[Dict[str, Any]]:
-        return self.storage.list_runs(filter_text)
+        runs = self.storage.list_runs(filter_text)
+        for r in runs:
+            r["summary"] = interpret_telemetry(r["payload"])
+        return runs
 
     def shutdown(self) -> None:
         self.engine.stop_server()
