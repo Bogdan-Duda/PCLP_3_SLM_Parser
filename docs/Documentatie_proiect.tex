@@ -1,0 +1,225 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[romanian]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit}
+
+\definecolor{codebg}{HTML}{F6F8FA}
+\definecolor{bordergray}{HTML}{D0D7DE}
+\definecolor{accentblue}{HTML}{0969DA}
+\definecolor{accentgreen}{HTML}{1A7F37}
+
+\lstset{
+    backgroundcolor=\color{codebg},
+    frame=single,
+    rulecolor=\color{bordergray},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    captionpos=b,
+    showstringspaces=false,
+    tabsize=4
+}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=accentblue,
+    urlcolor=accentblue,
+    citecolor=accentblue
+}
+
+\begin{document}
+
+% ==================== PAGINA DE TITLU ====================
+\begin{titlepage}
+    \centering
+    \vspace*{1.5cm}
+    {\Large \textbf{UNIVERSITATEA NAȚIONALĂ DE ȘTIINȚĂ ȘI TEHNOLOGIE POLITEHNICA BUCUREȘTI}}\\[0.3cm]
+    {\large Facultatea de Electronică, Telecomunicații și Tehnologia Informației}\\[2.5cm]
+
+    {\Huge \textbf{Documentație Tehnică de Proiect}}\\[0.5cm]
+    {\LARGE \textcolor{accentblue}{\textbf{PCLP\_3\_SLM\_Parser}}}\\[0.4cm]
+    {\Large Parser Local de Telemetrie de Rețea bazat pe Modele Lingvistice Ultra-Mici (SLM) și Decodare Constrânsă de Gramatică}\\[2.5cm]
+
+    \begin{tabular}{rl}
+        \textbf{Disciplina:} & Programarea Calculatoarelor și Limbaje de Programare (PCLP) \\
+        \textbf{An Universitar:} & 2026 -- 2027 \\
+        \textbf{Tehnologii Principale:} & Python 3, Tkinter, \texttt{llama.cpp}, SmolLM-135M, SQLite3, \texttt{pytest} \\
+        \textbf{Depozit GitHub:} & \url{https://github.com/Bogdan-Duda/PCLP_3_SLM_Parser} \\
+    \end{tabular}
+
+    \vfill
+    {\large București, 2026}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ==================== 1. REZUMAT EXECUTIV ====================
+\section{Introducere și Obiectivele Proiectului}
+
+\subsection{Context și Motivație}
+Utilitarele clasice de diagnosticare a rețelei din sistemele de operare Unix/Linux (\texttt{ping}, \texttt{traceroute}, \texttt{ifconfig}, \texttt{ss}) generează ieșiri text nestructurate, optimizate pentru citirea umană, dar dificil de procesat automat fără expresii regulate fragile pentru fiecare format și versiune de sistem de operare.
+
+Proiectul \textbf{PCLP\_3\_SLM\_Parser} rezolvă această problemă printr-o aplicație desktop 100\% locală (offline) care combină execuția controlată a comenzilor de rețea cu un model lingvistic de dimensiuni foarte reduse (\textbf{SmolLM-135M-Instruct}, cuantizat Q8\_0 în format GGUF, $\approx 139\,\text{MB}$), rulat pe CPU prin serverul nativ C++ \texttt{llama-server} (\texttt{llama.cpp}).
+
+\subsection{Principiul Decodării Constrânse de Gramatică}
+Modelele lingvistice sub $200\text{M}$ parametri suferă în mod normal de instabilitate sintactică atunci când li se cere să genereze formate structurate (acolade neînchise, chei inventate sau text conversațional suplimentar). Pentru a elimina complet necesitatea antrenării suplimentare (\emph{fine-tuning}), aplicația utilizează \textbf{decodarea constrânsă prin JSON Schema} (\texttt{response\_format: json\_schema}): la fiecare pas de generare, motorul \texttt{llama-server} compilează schema JSON într-o gramatică formală GBNF și maschează matematic probabilitățile (\emph{logits}) tokenilor invalizi. Astfel, modelul poate eșantiona exclusiv secvențe de tokeni care formează un obiect JSON valid și conform schemei.
+
+% ==================== 2. ARHITECTURA SISTEMULUI ====================
+\section{Arhitectura Aplicației și Fluxul de Date}
+
+Aplicația este proiectată modular, cu separare strictă între interfața grafică, orchestrarea fluxului de lucru, colectarea datelor din sistemul de operare, motorul de inferență SLM, interpretarea diagnostică și stratul de persistență SQLite.
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[
+    node distance=1.1cm and 1.2cm,
+    box/.style={rectangle, rounded corners=4pt, draw=accentblue, thick, fill=codebg, text width=3.4cm, align=center, minimum height=1.1cm, font=\small},
+    arrow/.style={-{Stealth[length=2.5mm]}, thick, draw=accentblue}
+]
+    \node[box] (gui) {\textbf{Interfață Grafică}\\(\texttt{src/gui.py})\\Consolă 4 Etape};
+    \node[box, right=of gui] (ctrl) {\textbf{Controller}\\(\texttt{src/controller.py})\\Orchestrare \& Validare};
+    \node[box, above right=0.6cm and 1.2cm of ctrl] (col) {\textbf{OS Collector}\\(\texttt{src/collector.py})\\Subprocese Allow-List};
+    \node[box, right=of ctrl] (eng) {\textbf{SLM Engine}\\(\texttt{src/engine.py})\\\texttt{llama-server :9931}};
+    \node[box, below right=0.6cm and 1.2cm of ctrl] (db) {\textbf{Persistență}\\(\texttt{src/storage.py})\\SQLite (\texttt{telemetry.db})};
+    \node[box, below=of gui] (interp) {\textbf{Interpreter}\\(\texttt{src/interpreter.py})\\Rezumat Diagnostic};
+
+    \draw[arrow] (gui) -- (ctrl);
+    \draw[arrow] (ctrl) -- (col);
+    \draw[arrow] (ctrl) -- (eng);
+    \draw[arrow] (ctrl) -- (db);
+    \draw[arrow] (ctrl) |- (interp);
+    \draw[arrow] (interp) -- (gui);
+\end{tikzpicture}
+\caption{Arhitectura decuplată a aplicației \texttt{PCLP\_3\_SLM\_Parser}.}
+\end{figure}
+
+\subsection{Descrierea Modulelor Componente}
+
+\begin{table}[h!]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Fișier / Modul} & \textbf{Clasă / Funcții} & \textbf{Responsabilitate Tehnică} \\
+\midrule
+\texttt{main.py} & \texttt{main()} & Inițializează fereastra rădăcină \texttt{Tkinter}, pornește controller-ul și înregistrează închiderea curată a subprocesului \texttt{llama-server} la evenimentul \texttt{WM\_DELETE\_WINDOW}. \\
+\texttt{src/collector.py} & \texttt{LiveCommandCollector} & Execută comenzi de rețea exclusiv dintr-o listă permisă (\texttt{ping}, \texttt{traceroute}, \texttt{ifconfig}, \texttt{ss}) fără \texttt{shell=True}, validând formatul adresei țintă prin expresie regulată. \\
+\texttt{src/schema.py} & \texttt{TELEMETRY\_JSON\_SCHEMA} & Definește contractul JSON Schema (tipuri, câmpuri obligatorii, limite \texttt{maxLength} și \texttt{maxItems}) și validează dimensiunea intrării brute. \\
+\texttt{src/engine.py} & \texttt{LlamaInferenceEngine} & Gestionează ciclul de viață al procesului \texttt{./bin/llama-server} pe \texttt{127.0.0.1:9931} (\texttt{-c 4096}) și trimite cereri HTTP către \texttt{/v1/chat/completions}. \\
+\texttt{src/interpreter.py} & \texttt{interpret\_telemetry()} & Traduce determinist structura JSON extrasă într-un rezumat diagnostic clar în limbaj natural. \\
+\texttt{src/storage.py} & \texttt{TelemetryStorage} & Gestionează baza de date SQLite (\texttt{data/telemetry.db}) pentru salvarea, interogarea și filtrarea istoricului rulărilor. \\
+\texttt{src/controller.py} & \texttt{TelemetryController} & Mediază comunicarea asincronă între interfața grafică și modulele backend. \\
+\texttt{src/gui.py} & \texttt{TelemetryAppGUI} & Implementează consola grafică în 4 etape cu execuție pe fire secundare (\texttt{threading}), animație de stare și export CSV/JSON. \\
+\bottomrule
+\end{tabularx}
+\caption{Structura modulară a codului sursă din directorul \texttt{src/}.}
+\end{table}
+
+% ==================== 3. CONTRACTUL DE DATE ====================
+\section{Schema JSON și Persistența Datelor}
+
+\subsection{Structura Contractului JSON Schema}
+Fiecare analiză efectuată de modelul \texttt{SmolLM-135M-Instruct} este constrânsă să respecte următoarea structură:
+
+\begin{lstlisting}[language=Python, caption=Extras din definiția schemei JSON (\texttt{src/schema.py})]
+{
+  "command": "traceroute | ping | ifconfig | ss | unknown",
+  "target": "string (maxLength: 64)",
+  "status": "ok | degraded | unreachable",
+  "entries": [
+    {
+      "index": "integer (1, 2, ...)",
+      "host": "string (nume gazda sau interfata, maxLength: 48)",
+      "ip": "string (adresa IPv4/IPv6 sau 'none', maxLength: 48)",
+      "metric": "string (latenta ms, stare UP/DOWN sau port, maxLength: 32)"
+    }
+  ]
+}
+\end{lstlisting}
+
+\subsection{Structura Bazei de Date SQLite}
+Rulările validate sunt salvate permanent în fișierul local \texttt{data/telemetry.db}, în tabela \texttt{telemetry\_runs}:
+\begin{itemize}
+    \item \texttt{id} (\texttt{INTEGER PRIMARY KEY AUTOINCREMENT}): Identificatorul unic al sesiunii.
+    \item \texttt{timestamp} (\texttt{TEXT}): Momentul execuției (\texttt{YYYY-MM-DD HH:MM:SS}).
+    \item \texttt{command}, \texttt{target}, \texttt{status} (\texttt{TEXT}): Metadate indexabile pentru filtrare rapidă.
+    \item \texttt{latency\_ms} (\texttt{REAL}): Durata totală a inferenței SLM măsurată în milisecunde.
+    \item \texttt{raw\_input}, \texttt{payload\_json} (\texttt{TEXT}): Textul brut capturat din terminal și obiectul JSON validat.
+\end{itemize}
+
+% ==================== 4. FLUXUL UTILIZATORULUI ====================
+\section{Interfața Grafică și Fluxul în 4 Etape}
+
+Interfața grafică adoptă o estetică de tip consolă de diagnosticare (\emph{dark terminal}) și organizează fluxul de lucru în patru etape vizuale succesive:
+\begin{enumerate}
+    \item \textbf{Pasul 1 -- Comanda Terminal (\texttt{OS Terminal Command}):} Afișează exact comanda executată în shell (ex. \texttt{ping -c 3 -W 2 1.1.1.1}), codul de ieșire (\texttt{EXIT 0}) și durata capturii.
+    \item \textbf{Pasul 2 -- Ieșirea Brută (\texttt{Raw Terminal Output}):} Afișează textul neformatat capturat din \texttt{stdout}, permițând și editarea manuală sau încărcarea de fișiere \texttt{.txt}/\texttt{.log}.
+    \item \textbf{Pasul 3 -- Motorul SLM (\texttt{llama-server \& SmolLM-135M}):} Indică progresul printr-un indicator animat în timp real și afișează statisticile de generare (număr de tokeni procesați, viteza în \texttt{tok/s} și șirul JSON brut emis de model).
+    \item \textbf{Pasul 4 -- Interpretare, Tabel și Export:} Prezintă un card evidențiat cu explicația pe înțelesul utilizatorului (\emph{Plain-English Diagnostic Interpretation}), tabelul structurat (\texttt{PARSED TABLE}), codul JSON formatat (\texttt{SCHEMA JSON}), istoricul SQLite filtrabil (\texttt{SQLITE HISTORY}) și butoanele de export în format \texttt{.json} și \texttt{.csv}.
+\end{enumerate}
+
+% ==================== 5. TESTARE ȘI VALIDARE ====================
+\section{Validare Automată și Scenarii de Acceptare GUI}
+
+\subsection{Suita de Teste Automate (\texttt{pytest})}
+Directorul \texttt{tests/test\_pipeline.py} conține 9 teste automate configurate prin \texttt{pyproject.toml}, care verifică:
+\begin{itemize}
+    \item Respingerea intrărilor goale sau care depășesc limita de $8000$ de caractere (\texttt{validate\_raw\_input});
+    \item Verificarea cheilor obligatorii din obiectul JSON returnat (\texttt{validate\_parsed\_payload});
+    \item Blocarea tentativelor de injecție de comenzi sau caractere invalide în colectorul OS (\texttt{LiveCommandCollector});
+    \item Salvarea, listarea și filtrarea înregistrărilor în baza de date SQLite;
+    \item Gestionarea erorilor de conexiune HTTP către \texttt{llama-server} și generarea rezumatului diagnostic.
+\end{itemize}
+
+\subsection{Scenarii de Testare Manuală a Interfeței Grafice}
+
+\begin{table}[h!]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{c l X X}
+\toprule
+\textbf{ID} & \textbf{Scenariu} & \textbf{Acțiune Utilizator} & \textbf{Rezultat Așteptat} \\
+\midrule
+T1 & Probă Ping Live & Apăsare buton \texttt{PING HOST} cu ținta \texttt{1.1.1.1}. & Captură \texttt{stdout}, extracție 3 pachete în tabel, rezumat \texttt{ONLINE}, salvare în SQLite. \\
+T2 & Audit Interfețe & Apăsare buton \texttt{INTERFACES} (\texttt{ifconfig}). & Extragerea interfețelor active (\texttt{eth0}, \texttt{lo}) și afișarea adreselor IP asociate. \\
+T3 & Re-parsare Manuală & Modificare text în Pasul 2 și apăsare \texttt{Re-Parse}. & Actualizarea tabelului, a rezumatului diagnostic și adăugarea unui nou ID în istoric. \\
+T4 & Persistență DB & Închidere aplicație, repornire și filtrare în \texttt{SQLITE HISTORY}. & Rulările anterioare sunt reîncărcate din \texttt{data/telemetry.db} la selecție. \\
+T5 & Export Date & Apăsare \texttt{EXPORT JSON} și \texttt{EXPORT CSV}. & Generarea fișierelor valide pe disc fără erori de codificare. \\
+\bottomrule
+\end{tabularx}
+\caption{Scenarii de verificare funcțională a interfeței grafice.}
+\end{table}
+
+% ==================== 6. INSTALARE ȘI RULARE ====================
+\section{Ghid de Instalare și Rulare Locală}
+
+\begin{lstlisting}[language=bash, caption=Comenzi pentru configurarea și pornirea proiectului]
+# 1. Clonarea depozitului si descarcarea modelului + compilarea llama.cpp
+git clone https://github.com/Bogdan-Duda/PCLP_3_SLM_Parser.git
+cd PCLP_3_SLM_Parser
+chmod +x setup.sh && ./setup.sh
+
+# 2. Crearea mediului virtual Python si instalarea dependentelor
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# 3. Rularea testelor automate si pornirea aplicatiei
+pytest -v
+python main.py
+\end{lstlisting}
+
+\end{document}
