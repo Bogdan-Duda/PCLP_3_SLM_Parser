@@ -1,20 +1,22 @@
 import atexit
 import json
-import os
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import requests
 
 from src.schema import TELEMETRY_JSON_SCHEMA, validate_parsed_payload
 
 SYSTEM_PROMPT = (
-    "You are a deterministic network telemetry parser. Extract structured data from raw CLI output "
-    "(traceroute, ping, ifconfig, or ss). Populate 'entries' with each hop, packet reply, interface, or socket: "
-    "'index' (1-based integer), 'host' (hostname or interface name, or 'unknown'), "
-    "'ip' (IPv4/IPv6 address, or 'unknown'), and 'metric' (latency in ms, interface state, or port/state)."
+    "You are a concise network telemetry parser. Convert raw CLI output (ping, traceroute, ifconfig, ip addr, ss) "
+    "into compact JSON. Rules:\n"
+    "- 'command': one of traceroute, ping, ifconfig, ss, unknown.\n"
+    "- 'target': primary target IP/host or 'local'.\n"
+    "- 'status': ok, degraded, or unreachable.\n"
+    "- 'entries': array of objects with 'index' (1, 2...), 'host' (short hostname or interface name like eth0/lo), "
+    "'ip' (single IPv4 address or 'none'), and 'metric' (short value like '12.4 ms', 'UP', or 'LISTEN')."
 )
 
 
@@ -28,7 +30,7 @@ class LlamaInferenceEngine:
         host: str = "127.0.0.1",
         port: int = 9931,
         threads: int = 2,
-        ctx_size: int = 1024,
+        ctx_size: int = 4096,
         auto_start: bool = True,
     ) -> None:
         self.server_bin = Path(server_bin)
@@ -98,15 +100,18 @@ class LlamaInferenceEngine:
         except requests.RequestException:
             return False
 
-    def parse_telemetry(self, raw_dump: str, command_hint: str = "auto") -> Dict[str, Any]:
-        hint_prefix = "" if command_hint == "auto" else f"Command type hint: {command_hint}\n"
+    def parse_telemetry(
+        self, raw_dump: str, command_hint: str = "auto"
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        hint_prefix = "" if command_hint == "auto" else f"Command type: {command_hint}\n"
         payload = {
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": f"{hint_prefix}Raw CLI output:\n{raw_dump}"},
             ],
             "temperature": 0.0,
-            "max_tokens": 512,
+            "repeat_penalty": 1.1,
+            "max_tokens": 1536,
             "response_format": {
                 "type": "json_schema",
                 "json_schema": TELEMETRY_JSON_SCHEMA,
@@ -117,7 +122,7 @@ class LlamaInferenceEngine:
             response = requests.post(
                 f"{self.base_url}/v1/chat/completions",
                 json=payload,
-                timeout=45.0,
+                timeout=60.0,
             )
             response.raise_for_status()
         except requests.RequestException as exc:
@@ -125,12 +130,27 @@ class LlamaInferenceEngine:
 
         data = response.json()
         try:
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+            finish_reason = choice.get("finish_reason", "stop")
+            if finish_reason == "length":
+                raise ValueError("SLM output hit max_tokens limit before closing JSON object.")
             parsed = json.loads(content)
+        except ValueError:
+            raise
         except (KeyError, IndexError, json.JSONDecodeError) as exc:
             raise ValueError(f"Malformed response envelope from llama-server: {exc}") from exc
 
         if command_hint != "auto" and parsed.get("command") == "unknown":
             parsed["command"] = command_hint
 
-        return validate_parsed_payload(parsed)
+        usage = data.get("usage", {})
+        timings = data.get("timings", {})
+        stats = {
+            "prompt_tokens": usage.get("prompt_tokens", timings.get("prompt_n", 0)),
+            "completion_tokens": usage.get("completion_tokens", timings.get("predicted_n", 0)),
+            "tokens_per_sec": round(float(timings.get("predicted_per_second", 0.0)), 2),
+            "raw_slm_output": content,
+        }
+
+        return validate_parsed_payload(parsed), stats

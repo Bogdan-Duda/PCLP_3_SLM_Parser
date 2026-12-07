@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from src.collector import LiveCommandCollector
 from src.controller import TelemetryController
 from src.engine import LlamaInferenceEngine
 from src.schema import MAX_DUMP_CHARS, validate_parsed_payload, validate_raw_input
@@ -29,6 +30,28 @@ def test_validate_parsed_payload_enforces_schema_keys() -> None:
 
     with pytest.raises(ValueError):
         validate_parsed_payload({"command": "ping"})
+
+
+def test_live_collector_blocks_command_and_target_injection() -> None:
+    collector = LiveCommandCollector()
+    with pytest.raises(ValueError):
+        collector.run_command("rm -rf", "1.1.1.1")
+    with pytest.raises(ValueError):
+        collector.run_command("ping", "1.1.1.1; cat /etc/passwd")
+
+
+@patch("src.collector.subprocess.run")
+def test_live_collector_executes_ping_cleanly(mock_run) -> None:
+    mock_run.return_value = MagicMock(
+        stdout="64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=8.1 ms\n",
+        stderr="",
+        returncode=0,
+    )
+    collector = LiveCommandCollector()
+    out, meta = collector.run_command("ping", "1.1.1.1")
+    assert "64 bytes from 1.1.1.1" in out
+    assert meta["exit_code"] == 0
+    assert meta["executed_argv"] == "ping -c 3 -W 2 1.1.1.1"
 
 
 def test_sqlite_storage_save_list_and_filter(tmp_path) -> None:
@@ -80,13 +103,16 @@ def test_engine_parses_valid_llama_server_response(mock_post) -> None:
                     )
                 }
             }
-        ]
+        ],
+        "usage": {"prompt_tokens": 110, "completion_tokens": 42},
+        "timings": {"predicted_per_second": 64.5},
     }
     mock_post.return_value = mock_resp
 
-    result = engine.parse_telemetry("64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=7.2 ms")
+    result, stats = engine.parse_telemetry("64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=7.2 ms")
     assert result["command"] == "ping"
     assert result["entries"][0]["ip"] == "1.1.1.1"
+    assert stats["tokens_per_sec"] == 64.5
 
 
 @patch("src.engine.requests.post")
@@ -100,12 +126,15 @@ def test_engine_raises_connection_error_on_server_failure(mock_post) -> None:
 
 def test_controller_end_to_end_with_mock_engine(tmp_path) -> None:
     mock_engine = MagicMock()
-    mock_engine.parse_telemetry.return_value = {
-        "command": "ifconfig",
-        "target": "eth0",
-        "status": "ok",
-        "entries": [{"index": 1, "host": "eth0", "ip": "192.168.1.42", "metric": "UP"}],
-    }
+    mock_engine.parse_telemetry.return_value = (
+        {
+            "command": "ifconfig",
+            "target": "eth0",
+            "status": "ok",
+            "entries": [{"index": 1, "host": "eth0", "ip": "192.168.1.42", "metric": "UP"}],
+        },
+        {"prompt_tokens": 90, "completion_tokens": 35, "tokens_per_sec": 58.2, "raw_slm_output": "{}"},
+    )
     storage = TelemetryStorage(str(tmp_path / "e2e.db"))
     controller = TelemetryController(engine=mock_engine, storage=storage)
 

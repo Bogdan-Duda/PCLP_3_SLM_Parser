@@ -12,20 +12,21 @@ TELEMETRY_JSON_SCHEMA: Dict[str, Any] = {
                 "type": "string",
                 "enum": ["traceroute", "ping", "ifconfig", "ss", "unknown"],
             },
-            "target": {"type": "string"},
+            "target": {"type": "string", "maxLength": 64},
             "status": {
                 "type": "string",
                 "enum": ["ok", "degraded", "unreachable"],
             },
             "entries": {
                 "type": "array",
+                "maxItems": 20,
                 "items": {
                     "type": "object",
                     "properties": {
                         "index": {"type": "integer"},
-                        "host": {"type": "string"},
-                        "ip": {"type": "string"},
-                        "metric": {"type": "string"},
+                        "host": {"type": "string", "maxLength": 48},
+                        "ip": {"type": "string", "maxLength": 48},
+                        "metric": {"type": "string", "maxLength": 32},
                     },
                     "required": ["index", "host", "ip", "metric"],
                     "additionalProperties": False,
