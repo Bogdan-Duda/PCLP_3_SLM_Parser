@@ -100,7 +100,7 @@ class TelemetryAppGUI:
         self.history_tree.pack(fill=tk.BOTH, expand=True)
         self.history_tree.bind("<<TreeviewSelect>>", self._on_select_history)
 
-        self.status_var = tk.StringVar(value="Ready | Model: SmolLM-135M (Stub Mode)")
+        self.status_var = tk.StringVar(value="Ready | Model: SmolLM-135M-Instruct (llama-server @ 127.0.0.1:9931)")
         status_bar = ttk.Label(self.root, textvariable=self.status_var, relief=tk.SUNKEN, anchor=tk.W, padding=(8, 4))
         status_bar.pack(fill=tk.X, side=tk.BOTTOM)
 
